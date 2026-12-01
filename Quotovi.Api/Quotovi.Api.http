@@ -1,0 +1,136 @@
+# Rucni test svih ruta. Pokreni redom, od vrha ka dnu, posle svezeg `dotnet run`
+# (emailovi ispod mogu da se registruju samo jednom po pokretanju).
+# Admin lozinku procitaj komandom: dotnet user-secrets list --project Quotovi.Api
+
+@host = http://localhost:5229
+@api = {{host}}/api/v1
+@anaEmail = ana@example.com
+@markoEmail = marko@example.com
+@password = lozinka123
+@adminEmail = admin@quotovi.local
+@adminPassword = UPISI_ADMIN_LOZINKU
+
+### 1. Health -> 200 Healthy
+GET {{host}}/health
+
+### 2. Kategorije -> 200, 4 stavke, ukljucujuci Život
+GET {{api}}/categories
+
+### 3. Filter po kategoriji -> 200, samo zivot
+GET {{api}}/quotes?category=zivot
+
+### 4. Nevalidna velicina strane -> 400, errors.pageSize
+GET {{api}}/quotes?pageSize=0
+
+### 5. Id koji nije GUID, bez tokena -> 404 problem+json
+GET {{api}}/quotes/not-a-guid
+
+### 6. Registracija sa pokusajem da postane admin -> 201, role je User
+POST {{api}}/auth/register
+Content-Type: application/json
+
+{ "email": "{{anaEmail}}", "password": "{{password}}", "role": "Admin" }
+
+### 7. Isti email, druga velika i mala slova -> 409
+POST {{api}}/auth/register
+Content-Type: application/json
+
+{ "email": "ANA@example.com", "password": "{{password}}" }
+
+### 8. Lozinka od 7 znakova -> 400, errors.password
+POST {{api}}/auth/register
+Content-Type: application/json
+
+{ "email": "kratka@example.com", "password": "1234567" }
+
+### 9a. Login -> 200, vraca token
+# @name loginAna
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "{{anaEmail}}", "password": "{{password}}" }
+
+### 9b. Pogresna lozinka -> 401
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "{{anaEmail}}", "password": "pogresna" }
+
+### 9c. Nepostojeci email -> 401, isti odgovor kao 9b
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "niko@example.com", "password": "pogresna" }
+
+### 10a. Me sa tokenom -> 200
+GET {{api}}/auth/me
+Authorization: Bearer {{loginAna.response.body.$.accessToken}}
+
+### 10b. Me bez tokena -> 401 problem+json
+GET {{api}}/auth/me
+
+### 11. Novi quote bez tokena -> 401
+POST {{api}}/quotes
+Content-Type: application/json
+
+{ "text": "Tekst", "author": "Autor", "category": "sport" }
+
+### 12. Novi quote sa tokenom -> 201, Location
+# @name createQuote
+POST {{api}}/quotes
+Content-Type: application/json
+Authorization: Bearer {{loginAna.response.body.$.accessToken}}
+
+{ "text": "Ko rano rani, dve srece grabi.", "author": "Narodna poslovica", "category": "zivot" }
+
+### 13. Kategorija sa dijakritikom -> 400, errors.category
+POST {{api}}/quotes
+Content-Type: application/json
+Authorization: Bearer {{loginAna.response.body.$.accessToken}}
+
+{ "text": "Tekst", "author": "Autor", "category": "Život" }
+
+### 14a. Registracija drugog korisnika -> 201
+POST {{api}}/auth/register
+Content-Type: application/json
+
+{ "email": "{{markoEmail}}", "password": "{{password}}" }
+
+### 14b. Login drugog korisnika -> 200
+# @name loginMarko
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "{{markoEmail}}", "password": "{{password}}" }
+
+### 14c. Izmena tudjeg quote-a -> 403
+PUT {{api}}/quotes/{{createQuote.response.body.$.id}}
+Content-Type: application/json
+Authorization: Bearer {{loginMarko.response.body.$.accessToken}}
+
+{ "text": "Tudja izmena", "author": "Marko", "category": "sport" }
+
+### 15a. Login admina -> 200
+# @name loginAdmin
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "{{adminEmail}}", "password": "{{adminPassword}}" }
+
+### 15b. Admin menja tudji quote -> 200, updatedAt je popunjen
+PUT {{api}}/quotes/{{createQuote.response.body.$.id}}
+Content-Type: application/json
+Authorization: Bearer {{loginAdmin.response.body.$.accessToken}}
+
+{ "text": "Izmenio admin", "author": "Narodna poslovica", "category": "zivot" }
+
+### 16. Javna ruta sa losim tokenom -> 200, token se ignorise
+GET {{api}}/quotes
+Authorization: Bearer ovo-nije-token
+
+### 17. Autor brise svoj quote -> 204
+DELETE {{api}}/quotes/{{createQuote.response.body.$.id}}
+Authorization: Bearer {{loginAna.response.body.$.accessToken}}
+
+### 18. Obrisan quote -> 404
+GET {{api}}/quotes/{{createQuote.response.body.$.id}}
